@@ -11,7 +11,7 @@
 #if ($curServer)
 #set($curLogServer = "https://dev.rgd.mcw.edu")
 #else
-#set($curLogServer = "https://dev.rgd.mcw.edu")
+#set($curLogServer = "https://ontomate.rgd.mcw.edu")
 #end
 #set($resultCountStr = $number.format("#*,*", $page.results_found))
 #set($pageStr = $number.format("#*,*", $page.current_page_number))
@@ -49,6 +49,13 @@ Query condition: <span style="color:brown;">$request.params.get('message_label')
 #end
 
 <script type="text/javascript">
+/* Base path of the QueryBuilder webapp, and who is looking at this page. Both
+   are used by every curation-state call below. The path is deliberately relative:
+   Solr and QueryBuilder are served from the same host (see UrlUtils.getSiteUrl),
+   so these stay same-origin and, unlike the hard-coded curLogServer, keep dev
+   talking to dev rather than production. */
+var queryBuilderUrl = "/QueryBuilder";
+var currentUserKey = "$userKey";
 $(function() {
     $( document ).tooltip({
   content: function() {
@@ -75,11 +82,11 @@ $(document).ready(function () {
 
             var fieldTypeIdVal='';
             if('$fieldType'=='_id'){
-                $.get("https://dev.rgd.mcw.edu/solr/OntoSolr/select?v.template=termsstring&wt=velocity&q=id:(%22$fieldValue%22)", function (data) {
+                $.get("/solr/OntoSolr/select?v.template=termsstring&wt=velocity&q=id:(%22$fieldValue%22)", function (data) {
                     fieldTypeIdVal+=data
                 })
             }
-            $.get("https://dev.rgd.mcw.edu/solr/OntoSolr/select?v.template=termsstring&wt=velocity&q=id:(%22$fieldName%22)", function (data) {
+            $.get("/solr/OntoSolr/select?v.template=termsstring&wt=velocity&q=id:(%22$fieldName%22)", function (data) {
                 #if ($previous_fq_count < $params.getParams('fq').size())
                     if('$fieldType'=='_id') {
                         innerHTML += "><a href='javascript:facetQueryPath($previous_fq_count)'>" + data + ":" + fieldTypeIdVal + "</a>"
@@ -102,13 +109,13 @@ $(document).ready(function () {
 function openPubmed(pmid, url) {
   var win=window.open(url, "extText");
   win.focus();
-  $.ajax({url:'$curLogServer/QueryBuilder/openPubmed?PmId='+pmid+'&userKey=$userKey'});
+  $.ajax({url:queryBuilderUrl+'/openPubmed?PmId='+pmid+'&userKey=$userKey'});
 }
 
 function openFullText(pmid, url) {
   var win=window.open(url, "extText");
   win.focus();
-  $.ajax({url:'$curLogServer/QueryBuilder/openFullText?PmId='+pmid+'&userKey=$userKey'});
+  $.ajax({url:queryBuilderUrl+'/openFullText?PmId='+pmid+'&userKey=$userKey'});
 }
 
 function convertAnnotation(annData) {
@@ -195,7 +202,7 @@ function openParent(pmid) {
   annRefreshInterval = 3000;
   getAnnRefreshAll(pmid);
   host = getParameterByName('curHost');
-  $.ajax({url:'$curLogServer/QueryBuilder/addPmidToBasket?PmId='+pmid+'&userKey=$userKey'});
+  $.ajax({url:queryBuilderUrl+'/addPmidToBasket?PmId='+pmid+'&userKey=$userKey'});
   window.opener.location.href="https://" + host + "/rgdCuration/?module=curation&func=addPubmedIDToBucket&PMID=" + pmid;
   window.opener.focus();
 }
@@ -208,14 +215,14 @@ function searchParentObj(objLabel) {
 
 function addTermToParent(pmid, ontoTerm) {
   host = getParameterByName('curHost');
-  $.ajax({url:'$curLogServer/QueryBuilder/addTermToBasket?PmId='+pmid+'&ontoId='+ontoTerm+'&userKey=$userKey'});
+  $.ajax({url:queryBuilderUrl+'/addTermToBasket?PmId='+pmid+'&ontoId='+ontoTerm+'&userKey=$userKey'});
   window.opener.location.href="https://" + host + "/rgdCuration/?module=curation&func=addTermToBucket&termAcc=" + ontoTerm;
   window.opener.focus();
 }
 
 function searchGene(pmid, gene) {
   host = getParameterByName('curHost');
-  $.ajax({url:'https://dev.rgd.mcw.edu/solr/OntoSolr/select?wt=csv&fq=cat:(%22RGD_GENE%22)&fl=term&csv.header=false&&rows=1&q='+gene}).done(function(data){
+  $.ajax({url:'/solr/OntoSolr/select?wt=csv&fq=cat:(%22RGD_GENE%22)&fl=term&csv.header=false&&rows=1&q='+gene}).done(function(data){
 
   window.opener.location.href="http://" + host + "/rgdCuration/?matchType=equals&objectType=14&submitBtn=Search+for+Object&hiddenXYZ123=&module=curation&func=searchObjects&objectName=" + data;
   window.opener.focus();
@@ -270,6 +277,135 @@ function setAbsRead(pmid, isRead) {
      $("#butAbstract_"+pmid).attr("title", isRead); 
 }
 
+
+/* "Not Curatable" ----------------------------------------------------------
+   The flags live in Postgres (ontomate_pmid_curatable), reached through
+   QueryBuilder, not in the Solr index: the cluster that builds the index runs
+   once a month and writes whole documents, so a flag held only in Solr would be
+   overwritten the next time a paper was re-indexed. */
+/* The pmids Solr put on this page; they bound every curation-state lookup. */
+function pagePmids() {
+  return $(".curatable-cb").map(function() { return $(this).attr("data-pmid"); }).get();
+}
+
+/* Shows a paper's flag: ticks the box and dims the title, or undoes both. */
+function markNotCuratable(pmid, notCuratable) {
+  $("#curatable" + pmid).prop("checked", notCuratable);
+  $("#til_" + pmid)
+    .toggleClass("result-title", !notCuratable)
+    .toggleClass("result-title-not-curatable", notCuratable);
+}
+
+/* Loads the flags for every hit on this page in one request. The templates used
+   to do an import.read() per row instead, which cost Solr one server-side HTTP
+   request per hit. Papers nobody has marked are left out of the response. */
+function applyCuratableFlags() {
+  var pmids = pagePmids();
+  if (pmids.length === 0) return;
+
+  $.ajax({
+    url: queryBuilderUrl + "/getCuratableBatch",
+    data: { PmIds: pmids.join(",") },
+    dataType: "json"
+  }).done(function(flags) {
+    $.each(flags, function(pmid, flag) {
+      markNotCuratable(pmid, flag === "N");
+    });
+  }).fail(function() {
+    console.error("OntoMate: could not load the Not Curatable flags for this page");
+  });
+}
+
+/* One delegated handler for the whole page rather than one per result row. The
+   checkbox reads "Not Curatable", so a ticked box means curatable=false. */
+function saveCuratableFailed(pmid, notCuratable) {
+  markNotCuratable(pmid, !notCuratable);
+  alert("Could not save the Not Curatable flag for PMID " + pmid + ".\nPlease try again.");
+}
+
+$(document).on("change", ".curatable-cb", function() {
+  var pmid = $(this).attr("data-pmid");
+  var notCuratable = $(this).prop("checked");
+
+  markNotCuratable(pmid, notCuratable);
+
+  $.ajax({
+    url: queryBuilderUrl + "/setCuratable",
+    data: { PmId: pmid, curatable: !notCuratable, userKey: "$userKey" }
+  }).done(function(message) {
+    /* The HBase write could fail silently and lose the curator's click; put the
+       checkbox back and say so instead. */
+    if (String(message).trim() === "ERROR") saveCuratableFailed(pmid, notCuratable);
+  }).fail(function() {
+    saveCuratableFailed(pmid, notCuratable);
+  });
+});
+
+
+/* "Read by" ----------------------------------------------------------------
+   Who last opened each paper's abstract, from the append-only action log in
+   ontomate_curation_action_log. One request carries the whole page, where the
+   templates used to render this from a per-document import.read(). */
+var CURATOR_READ_COLOR = "#088A08";
+var OTHER_READ_COLOR = "#FF9900";
+
+function escapeHtml(value) {
+  return $("<div>").text(value == null ? "" : value).html();
+}
+
+/* Today as yyyy/MM/dd, to compare against the logged action date. */
+function todayStamp() {
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  var now = new Date();
+  return now.getFullYear() + "/" + pad(now.getMonth() + 1) + "/" + pad(now.getDate());
+}
+
+/* Green when the current curator read it, orange when somebody else did --
+   the same two colours the velocity template used. */
+function renderAbstractVisited(pmid, visit) {
+  var stamp = String(visit.actionDate == null ? "" : visit.actionDate).split(" ");
+  var day = stamp[0] || "";
+  var time = stamp[1] || "";
+
+  var color = visit.userKey === currentUserKey ? CURATOR_READ_COLOR : OTHER_READ_COLOR;
+  /* The display name can still be missing on rows written before it was resolved
+     server side. Naming the user key beats the "??" the old template showed. */
+  var name = visit.userFullName
+    ? escapeHtml(visit.userFullName.split(" ")[0])
+    : "user " + escapeHtml(visit.userKey);
+  var when = day === todayStamp() ? "today" : (day || "??");
+
+  var html = ' Read by <font color="' + color + '">' + name + '</font>, '
+           + '<font color="' + color + '">' + when + '</font>';
+  if (time) {
+    html += ' at <font color="' + color + '">' + escapeHtml(time) + '</font>';
+  }
+
+  $("#absRead_" + pmid).html(html);
+  setAbsRead(pmid, "Read by " + name + " on " + escapeHtml(day || "??") + " " + escapeHtml(time));
+}
+
+function applyAbstractVisited() {
+  var pmids = pagePmids();
+  if (pmids.length === 0) return;
+
+  $.ajax({
+    url: queryBuilderUrl + "/getAbstractVisitedBatch",
+    data: { PmIds: pmids.join(",") },
+    dataType: "json"
+  }).done(function(visits) {
+    $.each(visits, function(pmid, visit) {
+      renderAbstractVisited(pmid, visit);
+    });
+  }).fail(function() {
+    console.error("OntoMate: could not load the abstract visit history for this page");
+  });
+}
+
+$(document).ready(function() {
+  applyCuratableFlags();
+  applyAbstractVisited();
+});
 </script>
 
 <form id="queryForm" action="/solr/OntoMate/browse" method="post">
