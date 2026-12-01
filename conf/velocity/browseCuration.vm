@@ -9,7 +9,7 @@
 #set($curHost = $params.get("curHost"))
 #set($curServer = $curHost.toLowerCase().contains("dev"))
 #if ($curServer)
-#set($curLogServer = "https://ontomate.rgd.mcw.edu")
+#set($curLogServer = "https://dev.rgd.mcw.edu")
 #else
 #set($curLogServer = "https://ontomate.rgd.mcw.edu")
 #end
@@ -270,6 +270,72 @@ function setAbsRead(pmid, isRead) {
      $("#butAbstract_"+pmid).attr("title", isRead); 
 }
 
+
+/* "Not Curatable" ----------------------------------------------------------
+   The flags live in Postgres (ontomate_pmid_curatable), reached through
+   QueryBuilder, not in the Solr index: the cluster that builds the index runs
+   once a month and writes whole documents, so a flag held only in Solr would be
+   overwritten the next time a paper was re-indexed.
+
+   The URL is deliberately relative. Solr and QueryBuilder are served from the
+   same host (see UrlUtils.getSiteUrl), so this stays same-origin and, unlike the
+   hard-coded curLogServer, keeps dev reading dev rather than production. */
+var curatableUrl = "/QueryBuilder";
+
+/* Shows a paper's flag: ticks the box and dims the title, or undoes both. */
+function markNotCuratable(pmid, notCuratable) {
+  $("#curatable" + pmid).prop("checked", notCuratable);
+  $("#til_" + pmid)
+    .toggleClass("result-title", !notCuratable)
+    .toggleClass("result-title-not-curatable", notCuratable);
+}
+
+/* Loads the flags for every hit on this page in one request. The templates used
+   to do an import.read() per row instead, which cost Solr one server-side HTTP
+   request per hit. Papers nobody has marked are left out of the response. */
+function applyCuratableFlags() {
+  var pmids = $(".curatable-cb").map(function() { return $(this).attr("data-pmid"); }).get();
+  if (pmids.length === 0) return;
+
+  $.ajax({
+    url: curatableUrl + "/getCuratableBatch",
+    data: { PmIds: pmids.join(",") },
+    dataType: "json"
+  }).done(function(flags) {
+    $.each(flags, function(pmid, flag) {
+      markNotCuratable(pmid, flag === "N");
+    });
+  }).fail(function() {
+    console.error("OntoMate: could not load the Not Curatable flags for this page");
+  });
+}
+
+/* One delegated handler for the whole page rather than one per result row. The
+   checkbox reads "Not Curatable", so a ticked box means curatable=false. */
+function saveCuratableFailed(pmid, notCuratable) {
+  markNotCuratable(pmid, !notCuratable);
+  alert("Could not save the Not Curatable flag for PMID " + pmid + ".\nPlease try again.");
+}
+
+$(document).on("change", ".curatable-cb", function() {
+  var pmid = $(this).attr("data-pmid");
+  var notCuratable = $(this).prop("checked");
+
+  markNotCuratable(pmid, notCuratable);
+
+  $.ajax({
+    url: curatableUrl + "/setCuratable",
+    data: { PmId: pmid, curatable: !notCuratable, userKey: "$userKey" }
+  }).done(function(message) {
+    /* The HBase write could fail silently and lose the curator's click; put the
+       checkbox back and say so instead. */
+    if (String(message).trim() === "ERROR") saveCuratableFailed(pmid, notCuratable);
+  }).fail(function() {
+    saveCuratableFailed(pmid, notCuratable);
+  });
+});
+
+$(document).ready(applyCuratableFlags);
 </script>
 
 <form id="queryForm" action="/solr/OntoMate/browse" method="post">

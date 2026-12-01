@@ -1,14 +1,12 @@
 #set($nih_url = "http://www.ncbi.nlm.nih.gov/pubmed/" + $doc.getFieldValue('pmid'))
 #set($dbSnp_base="http://www.ncbi.nlm.nih.gov/projects/SNP/snp_ref.cgi?rs=")
 #set( $pmid =  $doc.getFieldValue('pmid') )
-###set( $isRead = $import.read("http://localhost:8080/QueryBuilder/getAbstractVisited/?PmId=$pmid"))
+## Curation flags are no longer fetched per document at render time: the
+## $import.read() calls that used to live here cost Solr one server-side HTTP
+## request per result row, made from inside its own request thread. The whole
+## page is now fetched in a single request by applyCuratableFlags() in
+## browseCuration.vm and applied to the checkbox and the title in the browser.
 #set( $isRead ="")
-
-#if ($curServer)
-##set( $curatable = $import.read("http://localhost:8080/QueryBuilder/getCuratable/?PmId=$pmid&userKey=$userKey"))
-#else
-##set( $curatable = $import.read("http://localhost:8080/QueryBuilder/getCuratable/?PmId=$pmid"))
-#end
 
 <div class="result-citation">$hitCount. <a href="javascript:openParent('$pmid');"><img src="https://pipelines.rgd.mcw.edu/rgdCuration/icons/basket_add.png"></a>&nbsp;&nbsp;&nbsp;PMID:
 #set($pub_type=$doc.getFieldValue('p_type'))
@@ -44,22 +42,12 @@ $pmid &nbsp;&nbsp;
 <span id="annF$doc.getFieldValue('pmid')" style="float: right; display:none;" visibility="hidden">F </span>
 <span id="annD$doc.getFieldValue('pmid')" style="float:right; display:none;" visibility="hidden">D </span>&nbsp;&nbsp;
 <span id="annC$doc.getFieldValue('pmid')" style="float: right; display:none;" visibility="hidden">C </span>&nbsp;
-<!--span id="curSpan$doc.getFieldValue('pmid')" style="float: right; ">Not Curatable:<input id="curatable$doc.getFieldValue('pmid')" type="checkbox" -->
-##if ($curatable == 'N') 
-##checked
-###end
-<!--/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;      </span-->
+## Starts unchecked for every paper; applyCuratableFlags() in browseCuration.vm
+## ticks the ones curators have marked once the page flags come back.
+<span id="curSpan$pmid" style="float: right; ">Not Curatable:<input id="curatable$pmid" class="curatable-cb" data-pmid="$pmid" type="checkbox"/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;      </span>
 <script>
-$("#curatable$doc.getFieldValue('pmid')").change(function() {
-  $.ajax({url:"$curLogServer/QueryBuilder/setCuratable?userKey=$userKey&curatable=" + (!$(this).prop('checked')) + "&PmId=$doc.getFieldValue('pmid')" });
-  if ($(this).prop('checked')) {
-    $('#til_$pmid').removeClass("result-title");
-    $('#til_$pmid').addClass("result-title-not-curatable");
-  } else {
-    $('#til_$pmid').removeClass("result-title-not-curatable");
-    $('#til_$pmid').addClass("result-title");
-  }
-});
+// The change handler is delegated from the document in browseCuration.vm, so
+// there is one of it per page rather than one per result row.
 
 var r_ann_$hitCount;
 $('#container').load('http://google.com');
@@ -88,11 +76,9 @@ function P_$doc.getFieldValue('pmid')(data) { setAnn("$doc.getFieldValue('pmid')
 ###set( $epub_date = $dateTool.format("MMM dd yyyy", $doc.getFieldValue('epub_date')))
 ###set( $j_date = $doc.getFieldValue('j_date_s'))
 ##<div><font size=2>$title_text</font></div>
-###if ($curatable == 'N') 
-<!--div id="til_$pmid" class="result-title-not-curatable">#field('title')</div-->
-###else
+## Always rendered as result-title; applyCuratableFlags() in browseCuration.vm
+## swaps in result-title-not-curatable for the papers curators have marked.
 <div id="til_$pmid" class="result-title">#field('title')</div>
-###end
       #if ($abstract_text.length() > 0 || $doc.getFieldValue('mesh_terms')) 
 <div><b><font size="2"><a id="butAbstract_$pmid" href="#a_$pmid" class="but_url" onclick="annRefreshInterval = 0; if ($('#abs_$pmid').is(':visible')) {$('#abs_$pmid').hide('fast');  $.ajax({url:'$curLogServer/QueryBuilder/setAbstractVisited?action=close&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); } else {$('#abs_$pmid').show('fast'); $.ajax({url:'$curLogServer/QueryBuilder/setAbstractVisited?action=open&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); }; ">Abstract and other fields</a></font>
 #if ($isRead.trim().length() > 0)
