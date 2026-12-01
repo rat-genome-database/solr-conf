@@ -1,12 +1,11 @@
 #set($nih_url = "http://www.ncbi.nlm.nih.gov/pubmed/" + $doc.getFieldValue('pmid'))
 #set($dbSnp_base="http://www.ncbi.nlm.nih.gov/projects/SNP/snp_ref.cgi?rs=")
 #set( $pmid =  $doc.getFieldValue('pmid') )
-## Curation flags are no longer fetched per document at render time: the
-## $import.read() calls that used to live here cost Solr one server-side HTTP
-## request per result row, made from inside its own request thread. The whole
-## page is now fetched in a single request by applyCuratableFlags() in
-## browseCuration.vm and applied to the checkbox and the title in the browser.
-#set( $isRead ="")
+## No curation state is fetched per document at render time: the $import.read()
+## calls that used to live here cost Solr one server-side HTTP request per
+## result row, made from inside its own request thread. The Not Curatable flag
+## and the abstract visit history now arrive in one request each for the whole
+## page, fetched and applied in the browser by browseCuration.vm.
 
 <div class="result-citation">$hitCount. <a href="javascript:openParent('$pmid');"><img src="https://pipelines.rgd.mcw.edu/rgdCuration/icons/basket_add.png"></a>&nbsp;&nbsp;&nbsp;PMID:
 #set($pub_type=$doc.getFieldValue('p_type'))
@@ -80,41 +79,11 @@ function P_$doc.getFieldValue('pmid')(data) { setAnn("$doc.getFieldValue('pmid')
 ## swaps in result-title-not-curatable for the papers curators have marked.
 <div id="til_$pmid" class="result-title">#field('title')</div>
       #if ($abstract_text.length() > 0 || $doc.getFieldValue('mesh_terms')) 
-<div><b><font size="2"><a id="butAbstract_$pmid" href="#a_$pmid" class="but_url" onclick="annRefreshInterval = 0; if ($('#abs_$pmid').is(':visible')) {$('#abs_$pmid').hide('fast');  $.ajax({url:'$curLogServer/QueryBuilder/setAbstractVisited?action=close&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); } else {$('#abs_$pmid').show('fast'); $.ajax({url:'$curLogServer/QueryBuilder/setAbstractVisited?action=open&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); }; ">Abstract and other fields</a></font>
-#if ($isRead.trim().length() > 0)
-#set ( $todayStr=$date.get("yyyy/MM/dd"))
-#set ( $stringList = $isRead.split("[|]") )
-#if ($stringList.get(0) == $userKey)
-  #set ($readColor='#088A08')
-#else
-  #set ($readColor='#FF9900')
-#end
-#if ($stringList.size()<3)
-$isRead
-  #set ($readDate = "????:??:?? ??:??")
-#else
-  #set ( $readDate = $stringList.get(2).split(" "))
-#end
-
-#if ($todayStr == $readDate.get(0))
-  #set ($dateStr="today")
-#else
-  #set ($dateStr=$readDate.get(0))
-#end
-#if ($stringList.size()<2)
-  #set ( $nameList = "??" )
-#else
-  #set ( $nameList = $stringList.get(1).split("[ ]") )
-#end
-
-###setAbsRead('$pmid','$isRead');
-#if ($readDate.size() > 1) 
-  #set ($readTime = ' at <font color="' + $readColor + '">' + $readDate.get(1) + '</font>')
-#else
-  #set ($readTime='')
-#end
-  Read by <font color="$readColor">$nameList.get(0)</font>, <font color="$readColor">$dateStr</font>$readTime
-#end
+<div><b><font size="2"><a id="butAbstract_$pmid" href="#a_$pmid" class="but_url" onclick="annRefreshInterval = 0; if ($('#abs_$pmid').is(':visible')) {$('#abs_$pmid').hide('fast');  $.ajax({url:'/QueryBuilder/setAbstractVisited?action=close&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); } else {$('#abs_$pmid').show('fast'); $.ajax({url:'/QueryBuilder/setAbstractVisited?action=open&PmId=$pmid&userKey=$userKey&userFullName=$userFullName'}); }; ">Abstract and other fields</a></font>
+## "Read by <curator>, <date> at <time>" used to be rendered here from $isRead,
+## which only ever held the single most recent visit HBase kept. It is written
+## into the span by applyAbstractVisited() in browseCuration.vm instead.
+<span id="absRead_$pmid"></span>
 </b><br>
 
 <div id="abs_$pmid" class="result-abstract" style="result-title;display: none">
