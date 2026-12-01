@@ -368,7 +368,11 @@ function renderAbstractVisited(pmid, visit) {
   var time = stamp[1] || "";
 
   var color = visit.userKey === currentUserKey ? CURATOR_READ_COLOR : OTHER_READ_COLOR;
-  var name = escapeHtml((visit.userFullName || "??").split(" ")[0]);
+  /* The display name can still be missing on rows written before it was resolved
+     server side. Naming the user key beats the "??" the old template showed. */
+  var name = visit.userFullName
+    ? escapeHtml(visit.userFullName.split(" ")[0])
+    : "user " + escapeHtml(visit.userKey);
   var when = day === todayStamp() ? "today" : (day || "??");
 
   var html = ' Read by <font color="' + color + '">' + name + '</font>, '
